@@ -248,22 +248,6 @@ groups:
     annotations:
       summary: "Spike in UNKNOWN_TABLE errors (instance {{ $labels.instance }})"
       description: "Queries hitting missing tables, user-facing errors (VALUE = {{ $value }})"
-- name: ClickHouse-Kafka
-  rules:
-  # Fires only when NO replica in clickhousecluster-25-6 holds any Kafka partition (ingestion fully stopped).
-  # Idle consumers on individual replicas are expected: every topic has 1 partition, so only one replica can own it.
-  - alert: ClickHouseKafkaAssignmentFailure
-    expr: |
-      sum(ClickHouseMetrics_KafkaConsumersWithAssignment{job="clickhouse", instance=~"clickhousecluster-25-6-.*"}) == 0
-        and
-      sum(ClickHouseMetrics_KafkaConsumers{job="clickhouse", instance=~"clickhousecluster-25-6-.*"}) > 0
-    for: 15m
-    labels:
-      severity: warning
-    annotations:
-      summary: "ClickHouse Kafka ingestion stopped - no replica holds any partition"
-      description: "No replica holds any Kafka partition, ingestion has stopped (VALUE = {{ $value }})"
-
 - name: ClickHouse-Pod-Lifecycle
   rules:
   - alert: ClickHouseReplicaRestarted
