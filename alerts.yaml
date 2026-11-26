@@ -13,8 +13,9 @@ groups:
 
 - name: Disk-usage
   rules:
-  - alert: 'Low data disk space'
-    expr: ceil(((node_filesystem_size_bytes{mountpoint!="/boot"} - node_filesystem_free_bytes{mountpoint!="/boot"}) / node_filesystem_size_bytes{mountpoint!="/boot"} * 100)) > 95
+  - alert: HostDiskAlmostFull
+    expr: ceil((node_filesystem_size_bytes{mountpoint!="/boot", fstype!~"tmpfs|overlay|squashfs|nsfs|ramfs"} - node_filesystem_free_bytes{mountpoint!="/boot", fstype!~"tmpfs|overlay|squashfs|nsfs|ramfs"}) / node_filesystem_size_bytes{mountpoint!="/boot", fstype!~"tmpfs|overlay|squashfs|nsfs|ramfs"} * 100) > 95
+    for: 5m
     labels:
       severity: 'critical'
     annotations:
@@ -36,7 +37,7 @@ groups:
 
 - name: Disk-usage-check
   rules:
-  - alert: Host Out Of DiskSpace
+  - alert: HostOutOfDiskSpace
     expr: (node_filesystem_avail_bytes * 100) / node_filesystem_size_bytes < 10 and ON (instance, device, mountpoint) node_filesystem_readonly == 0
     for: 5m
     labels:
@@ -46,45 +47,31 @@ groups:
       summary: Host out of disk space (instance {{ $labels.instance }})
       description: "Disk is getting full (< 10% left)\n  Available Space is only= {{ $value }} %\n  LABELS = {{ $labels }}"
 
-#- name: CPU-load
-# rules:
-#   - alert: HighNodeCPU
-#     expr: |
-#       (
-#         node_load15 / count without(cpu, mode) (node_cpu_seconds_total{mode="idle"})
-#       ) * 100 > 95
-#     for: 5m
-#     labels:
-#       severity: warning
-#     annotations:
-#        summary: "High 15m CPU load on {{ $labels.instance }}"
-#        description: |
-#          15-minute load average is {{ $value | printf "%.2f" }}% of CPU capacity
-#          on {{ $labels.instance }}.
-
 - name: High-Pod-CPU
   rules:
   - alert: HighPodCPU
-    expr: avg(rate(container_cpu_usage_seconds_total{namespace!="",image!="",container_name!="POD"}[5m])*100) by (pod,namespace  )  > 3600
+    expr: |
+      sum by (namespace, pod) (rate(container_cpu_usage_seconds_total{container!="", container!="POD"}[5m]))
+        / sum by (namespace, pod) (kube_pod_container_resource_limits{resource="cpu"}) > 0.9
     for: 10m
     labels:
       severity: warning
     annotations:
-      summary: HighCpuUsage
-      description: "Pod cpu average value : {{ $value | printf \"%.2f\" }}"
+      summary: "Pod CPU > 90% of its limit ({{ $labels.namespace }}/{{ $labels.pod }})"
+      description: "Pod CPU usage as a share of its limit: {{ $value | humanizePercentage }}"
 
 - name: High-Pod-Memory
   rules:
   - alert: PodMemoryHigh
-    expr: sum(container_memory_usage_bytes{image!=""})
-          by (namespace, pod)
-          > 85899345920
+    expr: |
+      sum by (namespace, pod) (container_memory_working_set_bytes{container!="", container!="POD"})
+        / sum by (namespace, pod) (kube_pod_container_resource_limits{resource="memory"}) > 0.9
     for: 3m
     labels:
       severity: critical
     annotations:
-      summary: HighPodMemoryUsage
-      description: "Pod memory usage exceeds 80GB for pod {{$labels.pod}} in {{$labels.namespace}} namespace"
+      summary: "Pod memory > 90% of its limit ({{ $labels.namespace }}/{{ $labels.pod }})"
+      description: "Working set is {{ $value | humanizePercentage }} of the pod memory limit - OOM kill is close"
 
 - name: PVC-usage
   rules:
@@ -113,13 +100,13 @@ groups:
 - name: ClickHouse-Memory
   rules:
   - alert: ClickHouseMemoryHigh
-    expr: (ClickHouseAsyncMetrics_MemoryResident / ClickHouseAsyncMetrics_OSMemoryTotal) > 0.85
+    expr: ClickHouseMetrics_MemoryTracking / 75161927680 > 0.85
     for: 2m
     labels:
       severity: warning
     annotations:
       summary: "ClickHouse memory usage high (instance {{ $labels.instance }})"
-      description: "Memory usage > 85%\nVALUE = {{ $value }}\nLABELS = {{ $labels }}"
+      description: "Tracked memory > 85% of max_server_memory_usage (70 GiB)\nVALUE = {{ $value | humanizePercentage }}\nLABELS = {{ $labels }}"
 
 - name: ClickHouse-Connections
   rules:
@@ -135,13 +122,13 @@ groups:
 - name: ClickHouse-Queries
   rules:
   - alert: ClickHouseApproachingConcurrentQueryLimit
-    expr: ClickHouseMetrics_Query / ClickHouseMetrics_MaxConcurrentQueries > 0.85
+    expr: ClickHouseMetrics_Query / 300 > 0.85
     for: 5m
     labels:
       severity: warning
     annotations:
       summary: "ClickHouse approaching max_concurrent_queries limit (instance {{ $labels.instance }})"
-      description: "Concurrent queries at {{ $value | humanizePercentage }} of configured max_concurrent_queries - check is_initial_query split in system.processes; historically this means the node is slow and other replicas' sub-queries are piling up, not organic direct load\nVALUE = {{ $value }}"
+      description: "Concurrent queries at {{ $value | humanizePercentage }} of max_concurrent_queries (300) - check is_initial_query split in system.processes; historically this means the node is slow and other replicas' sub-queries are piling up, not organic direct load\nVALUE = {{ $value }}"
   - alert: ClickHouseConcurrentQueryLimitHit
     expr: increase(ClickHouseErrorMetric_TOO_MANY_SIMULTANEOUS_QUERIES[5m]) > 0
     for: 30s
@@ -175,7 +162,7 @@ groups:
     labels:
       severity: critical
     annotations:
-      summary: "ClickHouse ZooKeeper session lost"
+      summary: "ClickHouse ZooKeeper session lost (instance {{ $labels.instance }})"
       description: "ZooKeeper session state != 1\nVALUE = {{ $value }}"
 
 - name: ClickHouse-Replication
@@ -189,32 +176,35 @@ groups:
       summary: "ClickHouse has read-only replicas (instance {{ $labels.instance }})"
       description: "ReadonlyReplica metric != 0 - one or more replicated tables are stuck read-only, likely a Keeper registration/coordination issue\nVALUE = {{ $value }}"
   - alert: ClickHouseReplicationQueueBacklog
-    expr: ClickHouseMetrics_ReplicasMaxQueueSize > 100
-    for: 5m
+    expr: ClickHouseAsyncMetrics_ReplicasMaxQueueSize > 100
+    for: 15m
     labels:
       severity: warning
     annotations:
       summary: "ClickHouse replication queue backlog (instance {{ $labels.instance }})"
       description: "Max replication queue size > 100 - a replica may be falling behind or stuck\nVALUE = {{ $value }}"
   - alert: ClickHouseReplicaCountMismatch
-    expr: max by (database, table) (ClickHouseCustom_TableReplicaCount) != 7
+    expr: |
+      max by (database, table) (ClickHouseCustom_TableReplicaCount)
+        != on() group_left()
+      max(kube_statefulset_replicas{namespace="viralvue-prod", statefulset="clickhousecluster-25-6"})
     for: 5m
     labels:
       severity: critical
     annotations:
-      summary: "Table replica count mismatch detected (instance {{ $labels.instance }})"
-      description: "A replicated table/MV does not have all 7 expected replicas - table is missing on one or more nodes. Requires a custom textfile-exporter script, see notes below.\nVALUE = {{ $value }}"
+      summary: "Table replica count mismatch ({{ $labels.database }}.{{ $labels.table }})"
+      description: "A replicated table/MV does not have all expected replicas (9) - table is missing on one or more nodes. Requires the custom textfile-exporter script.\nVALUE = {{ $value }}"
 
 - name: ClickHouse-DDL
   rules:
-  - alert: ClickHouseDistributedDDLTimeout
-    expr: increase(ClickHouseErrorMetric_TIMEOUT_EXCEEDED[45m]) > 0
-    for: 1h
+  - alert: ClickHouseQueryTimeoutSpike
+    expr: increase(ClickHouseErrorMetric_TIMEOUT_EXCEEDED[15m]) > 10
+    for: 0m
     labels:
       severity: warning
     annotations:
-      summary: "ClickHouse distributed DDL query timed out (instance {{ $labels.instance }})"
-      description: "Distributed DDL query timed out - can leave orphaned replicas/tables\nVALUE = {{ $value }}"
+      summary: "ClickHouse query timeouts spiking (instance {{ $labels.instance }})"
+      description: "More than 10 TIMEOUT_EXCEEDED errors in 15 min (normal is about 2 per hour). Check system.distributed_ddl_queue and system.query_log.\nVALUE = {{ $value }}"
   - alert: ClickHouseReplicaAlreadyExists
     expr: increase(ClickHouseErrorMetric_REPLICA_ALREADY_EXISTS[15m]) > 0
     for: 5m
@@ -232,7 +222,7 @@ groups:
       summary: "ClickHouse table drop blocked by local table conflict (instance {{ $labels.instance }})"
       description: "TABLE_WAS_NOT_DROPPED - usually an .inner_id orphan table occupying a ZooKeeper path; needs manual cleanup before recreation succeeds\nVALUE = {{ $value }}"
   - alert: ClickHouseOptimizeFinalRunning
-    expr: increase(ClickHouseProfileEvents_OptimizeSkipMergedPartitions[1h]) > 0
+    expr: max_over_time(ClickHouseCustom_OptimizeFinalQueries5m[1h]) > 0
     for: 1m
     labels:
       severity: info
@@ -250,16 +240,17 @@ groups:
     annotations:
       summary: "Spike in UNKNOWN_TABLE errors (instance {{ $labels.instance }})"
       description: "UNKNOWN_TABLE error spike in 10m - usually a missing MV/table on a replica, causing user-facing 500s.\nVALUE = {{ $value }}"
+
 - name: ClickHouse-Kafka
   rules:
   - alert: ClickHouseKafkaAssignmentFailure
-    expr: increase(ClickHouseAsyncMetrics_KafkaConsumers[15m]) < 1
-    for: 5m
+    expr: ClickHouseMetrics_KafkaConsumersWithAssignment == 0 and ClickHouseMetrics_KafkaConsumers > 0
+    for: 15m
     labels:
       severity: warning
     annotations:
-      summary: "ClickHouse Kafka consumer assignment issue (instance {{ $labels.instance }})"
-      description: "Kafka engine table can't get partition assignment - check consumer group health and broker connectivity\nVALUE = {{ $value }}"
+      summary: "ClickHouse Kafka consumers have no partition assignment (instance {{ $labels.instance }})"
+      description: "Kafka consumers exist on this replica but none has a partition - check consumer group health and broker connectivity\nVALUE = {{ $value }}"
 
 - name: ClickHouse-Pod-Lifecycle
   rules:
@@ -271,30 +262,34 @@ groups:
       summary: "ClickHouse pod {{ $labels.pod }} restarted"
       description: "Pod restarted - based on 2026-09-02 incidents, expect this node to accumulate replication lag and potentially hit max_concurrent_queries within 15-90 minutes as it catches up through the background_fetches_pool_size bottleneck; monitor system.replicas queue_size and absolute_delay on this specific pod"
   - alert: ClickHouseReplicaOOMKilled
-    expr: kube_pod_container_status_last_terminated_reason{namespace="viralvue-prod", pod=~"clickhousecluster-25-6-.*", reason="OOMKilled"} == 1
+    expr: |
+      (increase(kube_pod_container_status_restarts_total{namespace="viralvue-prod", pod=~"clickhousecluster-25-6-.*"}[10m]) > 0)
+        and on (namespace, pod, container)
+      (kube_pod_container_status_last_terminated_reason{namespace="viralvue-prod", pod=~"clickhousecluster-25-6-.*", reason="OOMKilled"} == 1)
     labels:
       severity: critical
     annotations:
       summary: "ClickHouse pod {{ $labels.pod }} was OOM-killed"
       description: "Pod exceeded its memory limit and was hard-killed by the kernel. This was the trigger for the 2026-09-01 22:38 cascading outage - expect Connection reset by peer errors and a replication retry storm on peer nodes within minutes if not addressed"
+
 - name: ClickHouse-Final-Query-Surge
   rules:
   - alert: ClickHouseFinalQuerySurge
-    expr: increase(ClickHouseProfileEvents_OptimizeSkipMergedPartitions[5m]) > 5
+    expr: ClickHouseCustom_OptimizeFinalQueries5m > 5
     for: 1m
     labels:
       severity: warning
     annotations:
       summary: "Surge in OPTIMIZE FINAL queries (instance {{ $labels.instance }})"
-      description: "More than 5 OPTIMIZE FINAL ops in 5m — each is expensive and cluster-wide; a surge risks merge-pool saturation and distributed DDL timeouts, same failure class as the Aug 15-17 incidents\nVALUE = {{ $value }}"
+      description: "More than 5 OPTIMIZE FINAL ops in 5m - each is expensive and cluster-wide; a surge risks merge-pool saturation and distributed DDL timeouts, same failure class as the Aug 15-17 incidents\nVALUE = {{ $value }}"
+
 - name: ClickHouse-Merge-Starvation
   rules:
   - alert: ClickHouseMergeStarvation
-    expr: ClickHouseMetrics_BackgroundMergesAndMutationsPoolTask > 28
+    expr: ClickHouseMetrics_BackgroundMergesAndMutationsPoolTask / ClickHouseMetrics_BackgroundMergesAndMutationsPoolSize > 0.9
     for: 5m
     labels:
       severity: critical
     annotations:
       summary: "ClickHouse merge pool saturated (instance {{ $labels.instance }})"
-      description: "Merge/mutation pool task count sustained near the 32-slot cap (background_pool_size 16 × concurrency_ratio 2) for 5m — parts aren't merging fast enough, fragmentation will climb and TOO_MANY_SIMULTANEOUS_QUERIES rejections are likely next, matching the video_detected_placements incident\nVALUE = {{ $value }}"  
-      
+      description: "Merge/mutation pool > 90% busy for 5m - parts aren't merging fast enough, fragmentation will climb and TOO_MANY_SIMULTANEOUS_QUERIES rejections are likely next, matching the video_detected_placements incident\nVALUE = {{ $value | humanizePercentage }}"
