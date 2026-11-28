@@ -199,3 +199,107 @@ groups:
     annotations:
       summary: "Airflow DAG run stuck in Running (dag {{ $labels.dag_id }})"
       description: "DAG run has stayed in Running state for over 6h - can mask a hung/false-success run\nVALUE = {{ $value }}"
+
+# ---------------------------------------------------------------------------
+# Proactive ClickHouse alerts added after the November review.
+# Each one maps to an issue that previously went unnoticed.
+# ---------------------------------------------------------------------------
+
+- name: ClickHouse-Replication-Lag
+  rules:
+  # Normal: seconds, weekday spikes up to ~20 min. 23 Nov: 60-90 min for hours.
+  - alert: ClickHouseReplicationLagHigh
+    expr: avg_over_time(ClickHouseAsyncMetrics_ReplicasMaxAbsoluteDelay[15m]) > 900
+    for: 30m
+    labels:
+      severity: warning
+    annotations:
+      summary: "ClickHouse replication lag > 15 min (instance {{ $labels.instance }})"
+      description: "Replica behind for a sustained period, reads may be stale\nVALUE = {{ $value }}s"
+
+  - alert: ClickHouseReplicationLagCritical
+    expr: avg_over_time(ClickHouseAsyncMetrics_ReplicasMaxAbsoluteDelay[15m]) > 2700
+    for: 15m
+    labels:
+      severity: critical
+    annotations:
+      summary: "ClickHouse replication lag > 45 min (instance {{ $labels.instance }})"
+      description: "Replica far behind, check system.replication_queue\nVALUE = {{ $value }}s"
+
+  # Normal weekday average: 27-36 of 48. 23 Nov: 46-48 of 48 for ~16 h.
+  - alert: ClickHouseFetchPoolSaturated
+    expr: ClickHouseMetrics_BackgroundFetchesPoolTask / ClickHouseMetrics_BackgroundFetchesPoolSize > 0.9
+    for: 1h
+    labels:
+      severity: warning
+    annotations:
+      summary: "ClickHouse fetch pool > 90% busy (instance {{ $labels.instance }})"
+      description: "Replicas cannot keep up copying new parts\nVALUE = {{ $value | humanizePercentage }}"
+
+  # Normal: 100-300/min cluster-wide. 23 Nov afternoon: ~800/min.
+  - alert: ClickHouseFailedFetchesHigh
+    expr: sum(rate(ClickHouseProfileEvents_ReplicatedPartFailedFetches[30m])) * 60 > 600
+    for: 1h
+    labels:
+      severity: warning
+    annotations:
+      summary: "ClickHouse failed part fetches > 600/min (cluster)"
+      description: "Replicas are failing to copy parts, usually because they are behind\nVALUE = {{ $value }}/min"
+
+- name: ClickHouse-Distributed-Queue
+  rules:
+  # Would have fired on ch-5 (202 files stuck since early Nov).
+  - alert: ClickHouseDistributedQueueStuck
+    expr: ClickHouseMetrics_DistributedFilesToInsert > 50 or ClickHouseMetrics_BrokenDistributedFilesToInsert > 0
+    for: 2h
+    labels:
+      severity: warning
+    annotations:
+      summary: "ClickHouse Distributed insert queue not draining (instance {{ $labels.instance }})"
+      description: "Distributed insert files stuck, check system.distribution_queue\nVALUE = {{ $value }}"
+
+- name: ClickHouse-Kafka-Intake
+  rules:
+  # Compares the last 2 h with the same 2 h one week ago. 12-14 Nov: intake dropped ~90%.
+  # The last condition skips low-traffic periods (< 1 msg/s last week) to avoid noise.
+  - alert: ClickHouseKafkaIntakeDropped
+    expr: |
+      sum(rate(ClickHouseProfileEvents_KafkaMessagesRead[2h]))
+        < 0.3 * sum(rate(ClickHouseProfileEvents_KafkaMessagesRead[2h] offset 7d))
+      and
+      sum(rate(ClickHouseProfileEvents_KafkaMessagesRead[2h] offset 7d)) > 1
+    for: 3h
+    labels:
+      severity: warning
+    annotations:
+      summary: "Kafka intake dropped > 70% vs same time last week"
+      description: "Kafka messages read far below last week, confirm if a producer change is expected\nVALUE = {{ $value }} msg/s"
+
+- name: ClickHouse-Performance
+  rules:
+  # Normal: ~140-200 ms (up to ~265 ms in quiet 08-11 UTC). 17-19 Nov: 340-430 ms.
+  - alert: ClickHouseSelectLatencyHigh
+    expr: |
+      sum(rate(ClickHouseProfileEvents_SelectQueryTimeMicroseconds[30m]))
+        / sum(rate(ClickHouseProfileEvents_SelectQuery[30m])) / 1000 > 400
+    for: 2h
+    labels:
+      severity: warning
+    annotations:
+      summary: "ClickHouse average SELECT time > 400 ms (cluster)"
+      description: "SELECT queries much slower than normal\nVALUE = {{ $value }} ms"
+
+- name: ClickHouse-DataDisk
+  rules:
+  # One replica holding much more than the others (e.g. leftover backup snapshot).
+  - alert: ClickHouseDataDiskImbalance
+    expr: |
+      max(kubelet_volume_stats_used_bytes{persistentvolumeclaim=~"data-clickhousecluster.*"})
+        - quantile(0.5, kubelet_volume_stats_used_bytes{persistentvolumeclaim=~"data-clickhousecluster.*"})
+        > 150 * 1024^3
+    for: 6h
+    labels:
+      severity: warning
+    annotations:
+      summary: "One ClickHouse replica uses > 150 GiB more than the others"
+      description: "Data disk imbalance, usually a leftover backup snapshot in /appz/data/backup\nVALUE = {{ $value | humanize1024 }}B"
