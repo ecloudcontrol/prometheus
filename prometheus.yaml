@@ -470,7 +470,71 @@ scrape_configs:
         replacement: windows-server
       - target_label: __address__
         replacement: blackbox-exporter-0-2:9115
+  # ---------------------------------------------------------------------
+  # lke-generatealerts (realtime_alerts-server-prod) connection probes 
+  # Probes run ON the realtime server: blackboxexporter at 192.168.1.142:9115
+  # 9115 is allowed only from firewalld ipset "prometheus-nodes" (VPC IPs of chart pool 771758)
+  # ---------------------------------------------------------------------
 
+  # AWS path via eth2 (VLAN -> Ti-VPN-AWS-PROD -> IPsec). ICMP ONLY - NEVER tcp_connect to MySQL 3306
+  - job_name: 'realtime_aws_path_icmp'
+    scrape_interval: 30s
+    metrics_path: /probe
+    params:
+      module: [icmp]
+    static_configs:
+      - targets: ['10.0.0.9']
+        labels:
+          app: vpn-gateway-vlan
+      - targets: ['10.10.51.147']
+        labels:
+          app: aws-mysql-main-rw
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: 192.168.1.142:9115
+      - target_label: source
+        replacement: real-time-server-node
+
+  # Kafka path via eth1 (VPC). TCP, because ICMP across the VPC is blocked by the cloud firewalls
+  - job_name: 'realtime_kafka_path_tcp'
+    scrape_interval: 30s
+    metrics_path: /probe
+    params:
+      module: [tcp_connect]
+    static_configs:
+      - targets: ['192.168.1.140:32000']
+        labels:
+          app: kafka-bootstrap
+      - targets: ['192.168.1.140:32001']
+        labels:
+          app: kafka-broker-0
+      - targets: ['192.168.1.140:32002']
+        labels:
+          app: kafka-broker-1
+      - targets: ['192.168.1.140:32003']
+        labels:
+          app: kafka-broker-2
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: 192.168.1.142:9115
+      - target_label: source
+        replacement: real-time-server-node
+
+  # Health of the probe exporter itself
+  - job_name: 'realtime_probe_exporter'
+    scrape_interval: 30s
+    static_configs:
+      - targets: ['192.168.1.142:9115']
+        labels:
+          instance: real-time-server-node
 
   - job_name: 'blackbox_prod_apps_tcp'
     scrape_interval: 15s

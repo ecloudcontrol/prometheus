@@ -605,3 +605,70 @@ groups:
       annotations:
         summary: "PVC critically full ({{ $labels.namespace }}/{{ $labels.persistentvolumeclaim }})"
         description: "PVC {{ $labels.persistentvolumeclaim }} usage is {{ $value | printf \"%.1f\" }}% — risk of pod eviction."
+
+# -----------------------------
+# lke-generatealerts (realtime_alerts-server-prod) connectivity - ticket 0013702
+# -----------------------------
+
+- name: realtime-server-connectivity
+  rules:
+
+    - alert: RealtimeAWSPathDown
+      expr: probe_success{job="realtime_aws_path_icmp", app="aws-mysql-main-rw"} == 0
+      for: 2m
+      labels:
+        severity: critical
+      annotations:
+        summary: "lke-generatealerts cannot reach AWS PROD MySQL (10.10.51.147)"
+        description: |
+          ICMP from realtime_alerts-server-prod (eth2 10.0.0.49) to AWS main-rw failed for 2m. Mike's feed heartbeat is at risk.
+          On 192.168.1.142: ip r | grep 10.10.0.0 ; ping -c3 10.0.0.9
+          Route missing -> /etc/NetworkManager/dispatcher.d/99-vpc-route eth2 up
+          Ti-VPN-AWS-PROD: check IPsec tunnels. Do NOT test 3306 with nc/telnet/curl.
+
+    - alert: RealtimeVLANGatewayDown
+      expr: probe_success{job="realtime_aws_path_icmp", app="vpn-gateway-vlan"} == 0
+      for: 2m
+      labels:
+        severity: critical
+      annotations:
+        summary: "lke-generatealerts cannot reach VPN gateway 10.0.0.9 over VLAN"
+        description: |
+          eth2 (Tradeidea-PROD-VLAN 10.0.0.49) or Ti-VPN-AWS-PROD is down.
+          On 192.168.1.142: ip -br a show eth2. Check Ti-VPN-AWS-PROD (81009198) in Cloud Manager.
+
+    - alert: RealtimeKafkaPathDown
+      expr: probe_success{job="realtime_kafka_path_tcp"} == 0
+      for: 2m
+      labels:
+        severity: critical
+      annotations:
+        summary: "lke-generatealerts cannot reach Kafka {{ $labels.app }} ({{ $labels.instance }})"
+        description: |
+          TCP from realtime_alerts-server-prod (eth1 VPC) to the Kafka external listener failed for 2m. NxCore feed at risk.
+          On 192.168.1.142: ip r | grep 192.168.0.0/16 ; timeout 3 bash -c '</dev/tcp/192.168.1.140/32001'
+          Check Kafka node 1fcf6ac1 (192.168.1.140) and pods kafka-cluster-4-0-0..2.
+
+    - alert: RealtimeServerUnreachableVPC
+      expr: up{job="node-exporter", instance="192.168.1.142:9100"} == 0
+      for: 2m
+      labels:
+        severity: critical
+      annotations:
+        summary: "realtime_alerts-server-prod unreachable over VPC (192.168.1.142)"
+        description: |
+          Prometheus cannot scrape 192.168.1.142:9100 for 2m: server down, nodeexporter stopped, or the VPC route on eth1 is broken.
+          Check Cloud Manager; via LISH: ip r | grep 192.168.0.0/16 ; docker ps
+
+    - alert: RealtimeProbeExporterDown
+      expr: up{job="realtime_probe_exporter"} == 0
+      for: 5m
+      labels:
+        severity: warning
+      annotations:
+        summary: "Connection probes on lke-generatealerts not running"
+        description: |
+          blackbox exporter on 192.168.1.142:9115 unreachable - AWS and Kafka paths are NOT monitored.
+          On 192.168.1.142: docker ps -a ; cd /root/AppZ-Images/blackboxexporter-0.25 && ../restart.sh
+          9115 is allowed only from firewalld ipset "prometheus-nodes" (VPC IPs of chart pool 771758).
+          If a chart node was recycled: firewall-cmd --ipset=prometheus-nodes --get-entries and update it.
