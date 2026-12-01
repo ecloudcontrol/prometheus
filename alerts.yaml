@@ -284,3 +284,90 @@ groups:
     annotations:
       summary: "ClickHouse merge pool saturated (instance {{ $labels.instance }})"
       description: "Merge pool near its 32-slot cap, parts piling up (VALUE = {{ $value }})"
+
+# ---------------------------------------------------------------------------
+# Proactive ClickHouse alerts added after the November review.
+# Thresholds backtested against the last 30 days of PROD data.
+# ---------------------------------------------------------------------------
+
+- name: ClickHouse-Replication-Lag
+  rules:
+  # Typical 15-min avg ~2 s, p99 < 248 s. Readings > 100,000 s are ignored:
+  # a restarting replica reports one huge value (e.g. 5,111,834 s on 10 Nov).
+  # Backtest: fires on 3, 9, 16, 23, 24, 30 Nov.
+  - alert: ClickHouseReplicationLagHigh
+    expr: avg_over_time((ClickHouseAsyncMetrics_ReplicasMaxAbsoluteDelay{job="clickhouse"} < 100000)[15m:1m]) > 900
+    for: 10m
+    labels:
+      severity: warning
+    annotations:
+      summary: "ClickHouse replication lag > 15 min (instance {{ $labels.instance }})"
+      description: "Replica lag above 15 min (VALUE = {{ $value }}s)"
+
+  # Backtest: fires on 23, 24, 30 Nov (2,700 s missed 24 Nov).
+  - alert: ClickHouseReplicationLagCritical
+    expr: avg_over_time((ClickHouseAsyncMetrics_ReplicasMaxAbsoluteDelay{job="clickhouse"} < 100000)[15m:1m]) > 1800
+    for: 15m
+    labels:
+      severity: critical
+    annotations:
+      summary: "ClickHouse replication lag > 30 min (instance {{ $labels.instance }})"
+      description: "Replica lag above 30 min (VALUE = {{ $value }}s)"
+
+  # Typical ~115/min, routine daily peaks 400-1,000/min.
+  # Backtest: fires on 9, 20, 23, 24 Nov.
+  - alert: ClickHouseFailedFetchesHigh
+    expr: sum(rate(ClickHouseProfileEvents_ReplicatedPartFailedFetches{job="clickhouse"}[30m])) * 60 > 800
+    for: 30m
+    labels:
+      severity: warning
+    annotations:
+      summary: "ClickHouse failed part fetches > 800/min (cluster)"
+      description: "Too many failed part fetches (VALUE = {{ $value }}/min)"
+
+- name: ClickHouse-Distributed-Queue
+  rules:
+  # Normal 1-2 files, p99 <= 5. Backtest: replica 5 alerts 10:01 on 3 Nov, no false alerts in 30 days.
+  - alert: ClickHouseDistributedQueueStuck
+    expr: ClickHouseMetrics_DistributedFilesToInsert{job="clickhouse"} > 20 or ClickHouseMetrics_BrokenDistributedFilesToInsert{job="clickhouse"} > 0
+    for: 30m
+    labels:
+      severity: warning
+    annotations:
+      summary: "ClickHouse Distributed insert queue not draining (instance {{ $labels.instance }})"
+      description: "Distributed insert queue is stuck (VALUE = {{ $value }})"
+
+- name: ClickHouse-Kafka-Intake
+  rules:
+  # Fires only when intake is < 30% of BOTH yesterday and last week, so it clears
+  # once the drop becomes the new baseline. Intake normally stays > ~200 msg/s.
+  # Backtest: fires 20:43 on 13 Nov, clears within about a day.
+  - alert: ClickHouseKafkaIntakeDropped
+    expr: |
+      sum(rate(ClickHouseProfileEvents_KafkaMessagesRead{job="clickhouse"}[2h]))
+        < 0.3 * sum(rate(ClickHouseProfileEvents_KafkaMessagesRead{job="clickhouse"}[2h] offset 1d))
+      and
+      sum(rate(ClickHouseProfileEvents_KafkaMessagesRead{job="clickhouse"}[2h]))
+        < 0.3 * sum(rate(ClickHouseProfileEvents_KafkaMessagesRead{job="clickhouse"}[2h] offset 7d))
+      and
+      sum(rate(ClickHouseProfileEvents_KafkaMessagesRead{job="clickhouse"}[2h] offset 7d)) > 100
+    for: 3h
+    labels:
+      severity: warning
+    annotations:
+      summary: "Kafka intake dropped > 70% vs yesterday and last week"
+      description: "Kafka intake far below normal (VALUE = {{ $value }} msg/s)"
+
+- name: ClickHouse-Performance
+  rules:
+  # Normal ~144 ms since 21 Nov, highest 368 ms. Backtest: fires 16-19 Nov only.
+  - alert: ClickHouseSelectLatencyHigh
+    expr: |
+      sum(rate(ClickHouseProfileEvents_SelectQueryTimeMicroseconds{job="clickhouse"}[30m]))
+        / sum(rate(ClickHouseProfileEvents_SelectQuery{job="clickhouse"}[30m])) / 1000 > 300
+    for: 1h
+    labels:
+      severity: warning
+    annotations:
+      summary: "ClickHouse average SELECT time > 300 ms (cluster)"
+      description: "SELECT queries slower than normal (VALUE = {{ $value }} ms)"
