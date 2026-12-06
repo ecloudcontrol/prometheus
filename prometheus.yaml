@@ -550,7 +550,7 @@ scrape_configs:
           - '192.168.151.227:31389'   # Microproxy              (microproxy-1-0)
           - '192.168.151.227:30686'   # Microproxy Demo         (microproxy-demo-1-0, internal only)
           - '192.168.151.227:31359'   # Misc MS                 (misc-ms-1-0)
-          - '192.168.151.227:32029'   # Oddsmaker               (oddsmaker-1-0)
+        #  - '192.168.151.227:32029'   # Oddsmaker               (oddsmaker-1-0)
           - '192.168.151.227:31830'   # AI Feed                 (tiq-aifeed-1-0)
           - '192.168.151.227:31831'   # AI Feed (replica 1)     (tiq-aifeed-1-1)
           - '192.168.151.227:32648'   # Charts                  (tiq-charts-1-0)
