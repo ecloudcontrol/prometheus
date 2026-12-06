@@ -29,8 +29,7 @@ volumes:
     mount: /appz/data
     name: data
     size: 50Gi
-    matchLabels: false
-    
+    matchLabels: false   
   
 properties:
-    revision : 8
+    revision : 9
