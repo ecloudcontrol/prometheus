@@ -606,10 +606,10 @@ scrape_configs:
         regex: '192\.168\.151\.227:31359'
         target_label: app
         replacement: misc-ms
-      - source_labels: [__param_target]
-        regex: '192\.168\.151\.227:32029'
-        target_label: app
-        replacement: oddsmaker
+ #     - source_labels: [__param_target]   #scled down the service, no longer usning in LKE.
+  #      regex: '192\.168\.151\.227:32029'
+  #      target_label: app
+ #       replacement: oddsmaker
       - source_labels: [__param_target]
         regex: '192\.168\.151\.227:31830'
         target_label: app
