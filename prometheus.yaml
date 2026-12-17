@@ -681,11 +681,12 @@ scrape_configs:
         regex: '192\.168\.151\.227:30101'
         target_label: app
         replacement: logcollector-gl
+        
   - job_name: 'blackbox_mysql_health'
     scrape_interval: 15s
     metrics_path: /probe
     params:
-      module: [http_2xx]
+      module: [mysql_up]
     static_configs:
       - targets:
           - 'http://192.168.151.227:31685/metrics'   # MariaDB Master
