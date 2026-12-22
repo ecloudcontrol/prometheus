@@ -508,7 +508,7 @@ scrape_configs:
           - '192.168.151.227:30892'   # FasAlert                (fasalert-1-0)
           - '192.168.151.227:31393'   # FasMaster               (fasmaster-1-0)
           - '192.168.151.227:32762'   # Tunnel-Proxy            (http-tunnel-proxy-1-1)
-          - '192.168.151.227:31389'   # Microproxy              (microproxy-1-0)
+          - 'microproxy-1-0.tradeideas-prod.svc.cluster.local:8844'   # Microproxy (svc externalTrafficPolicy: Local -> probe via service, not NodePort)
           - '192.168.151.227:30686'   # Microproxy Demo         (microproxy-demo-1-0, internal only)
           - '192.168.151.227:31359'   # Misc MS                 (misc-ms-1-0)
         #  - '192.168.151.227:32029'   # Oddsmaker               (oddsmaker-1-0)
@@ -552,7 +552,7 @@ scrape_configs:
         target_label: app
         replacement: tunnel-proxy
       - source_labels: [__param_target]
-        regex: '192\.168\.151\.227:31389'
+        regex: 'microproxy-1-0\.tradeideas-prod\.svc\.cluster\.local:8844'
         target_label: app
         replacement: microproxy
       - source_labels: [__param_target]
