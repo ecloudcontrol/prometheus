@@ -224,8 +224,8 @@ scrape_configs:
     - target_label: component
       replacement: kafka
     metric_relabel_configs:
-    - source_labels: [__name__]
-      regex: 'kafka_consumergroup_(lag|current_offset)'
+    - source_labels: [consumergroup]
+      regex: '[0-9a-f]{8}-[0-9a-f]{1,8}'
       action: drop
       
   - job_name: 'kafka_jmx'
