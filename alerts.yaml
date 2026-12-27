@@ -472,7 +472,7 @@ groups:
 - name: Kafka-HighMemoryUsage
   rules:
   - alert: KafkaHighMemoryUsage
-    expr: process_resident_memory_bytes / 8e+9 * 100 > 90
+    expr: process_resident_memory_bytes{job="kafka_jmx"} / 8e+9 * 100 > 90
     for: 10m
     labels:
       severity: critical
