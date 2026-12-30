@@ -187,7 +187,7 @@ groups:
       summary: "ClickHouse has read-only replicas (instance {{ $labels.instance }})"
       description: "Replicated tables are stuck read-only, inserts fail (VALUE = {{ $value }})"
   - alert: ClickHouseReplicationQueueBacklog
-    expr: ClickHouseMetrics_ReplicasMaxQueueSize > 100
+    expr: ClickHouseAsyncMetrics_ReplicasMaxQueueSize > 100
     for: 5m
     labels:
       severity: warning
