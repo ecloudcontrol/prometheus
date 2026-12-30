@@ -57,9 +57,12 @@ scrape_configs:
 
   - job_name: 'kube-state-metrics'
     static_configs:
-      - targets: ['192.168.192.138:30000']
-        labels:
-          cluster: Plantmaster-PROD
+      - targets:
+        - '192.168.192.138:30000'
+        - '192.168.136.9:30000'
+        - '192.168.136.43:30000'
+      labels:
+        cluster: Plantmaster-PROD
       - targets: ['192.168.198.61:30000']
         labels:
           cluster: Plantmaster-DEV
